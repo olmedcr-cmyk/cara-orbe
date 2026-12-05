@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marioneta calcetín · estados</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #2a2836; color: #e9e6f2; font: 14px/1.4 system-ui, sans-serif; }
+  canvas { display: block; }
+  #panel { position: fixed; left: 16px; top: 16px; width: 230px; max-height: calc(100vh - 60px); overflow: auto; padding: 14px; border-radius: 12px;
+           background: rgba(30, 28, 44, .85); backdrop-filter: blur(8px); }
+  #panel h1 { font-size: 14px; margin: 0 0 10px; }
+  #estados { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  button { background: #2b2a3d; color: #e9e6f2; border: 0; border-radius: 8px; padding: 6px 10px; cursor: pointer; font: inherit; }
+  button:hover { background: #3a3952; }
+  button.activo { background: #2f8794; color: #fff; }
+  label { display: block; margin-top: 8px; }
+  input[type=range] { width: 100%; }
+  #info { margin-top: 10px; opacity: .7; font-size: 12px; }
+  #rotulo { position: fixed; left: 0; right: 0; bottom: 28px; text-align: center; font-size: 22px; font-weight: 600;
+            letter-spacing: .02em; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="panel">
+  <h1>Estados del agente</h1>
+  <div id="estados"></div>
+  <label><input id="demo" type="checkbox" checked> Demo automática</label>
+  <label>Boca (voz) <input id="boca" type="range" min="0" max="1" step="0.01" value="0"></label>
+  <label><input id="gorro" type="checkbox" checked> Gorro</label>
+  <h1 style="margin-top:14px">Calcetín</h1>
+  <div id="patrones" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+  <label>Tu patrón (o suelta una imagen)<input id="archivo" type="file" accept="image/*" style="width:100%;margin-top:4px"></label>
+  <label>Repeticiones <select id="rep"><option>1</option><option>2</option><option>4</option></select></label>
+  <div id="info">Cargando…</div>
+</div>
+<div id="rotulo"></div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const BOCA_INF = 35, BOCA_SUP = -15;   // grados, igual que en build_marioneta.py
+const rad = THREE.MathUtils.degToRad;
+const EJES = { x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) };
+
+// Cada estado: clip base, si hace bucle, deformaciones y un ajuste de pose extra (grados, ejes locales del hueso).
+// "pausa": segundo del clip en el que se queda quieto. "vuelve": al terminar regresa a reposo.
+const ESTADOS = {
+  reposo:     { rotulo: 'En reposo',   clip: 'reposo',  bucle: true },
+  escuchando: { rotulo: 'Escuchando',  clip: 'reposo',  bucle: true, morph: { sorpresa: 0.35 },
+                pose: { cabeza: { x: -6, y: 12 }, muneca: { x: 5 } } },
+  pensando:   { rotulo: 'Pensando…',   clip: 'pensar',  pausa: 1.4 },
+  hablando:   { rotulo: 'Hablando',    clip: 'hablar',  bucle: true },
+  contento:   { rotulo: '¡Contento!',  clip: 'saludo',  vuelve: true },
+  sorpresa:   { rotulo: '¡Sorpresa!',  clip: 'reposo',  bucle: true, morph: { sorpresa: 1 }, boca: 0.6,
+                pose: { cabeza: { x: -8 }, muneca: { x: -4 } }, dura: 1.8 },
+  deacuerdo:  { rotulo: 'De acuerdo',  clip: 'asentir', vuelve: true },
+  error:      { rotulo: 'Algo falló',  clip: 'negar',   vuelve: true, morph: { apretar: 0.6 } },
+};
+const ORDEN_DEMO = ['reposo', 'escuchando', 'pensando', 'hablando', 'deacuerdo', 'contento', 'sorpresa', 'error'];
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x2a2836);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.5;
+const key = new THREE.DirectionalLight(0xfff4e6, 2.4); key.position.set(3, 5, 4); scene.add(key);
+const rim = new THREE.DirectionalLight(0xffdcf5, 5.0); rim.position.set(-2.2, 3.6, -3.2); scene.add(rim);
+const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 50);
+camera.position.set(2.0, 2.5, 5.4);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.9, 0.7); controls.enableDamping = true;
+controls.enableZoom = false; controls.enablePan = false;   // encuadre a medio cuerpo: no se ve el final del brazo
+
+const $ = id => document.getElementById(id);
+let mixer, accion, clips = {}, huesos = {}, reposo = {}, mallas = [], gorro;
+let estado = 'reposo', tEstado = 0;
+const puntero = { x: 0, y: 0 }, mirada = { x: 0, y: 0 };
+addEventListener('pointermove', e => { puntero.x = e.clientX / innerWidth * 2 - 1; puntero.y = e.clientY / innerHeight * 2 - 1; });
+const morph = { apretar: 0, sorpresa: 0 };       // valores suavizados
+const pose = {};                                 // ajuste de pose suavizado: pose[hueso][eje]
+let bocaExtra = 0;
+
+new GLTFLoader().load('marioneta.glb', gltf => {
+  scene.add(gltf.scene);
+  gltf.scene.traverse(o => {
+    if (o.isBone) { huesos[o.name] = o; reposo[o.name] = o.quaternion.clone(); pose[o.name] = { x: 0, y: 0, z: 0 }; }
+    if (o.isMesh) { o.frustumCulled = false; if (o.morphTargetDictionary) mallas.push(o); }
+  });
+  gorro = gltf.scene.getObjectByName('Gorro');
+  recogerMateriales(gltf.scene.getObjectByName('Marioneta') ?? gltf.scene);
+  mixer = new THREE.AnimationMixer(gltf.scene);
+  for (const c of gltf.animations) clips[c.name] = c;
+  accion = mixer.clipAction(clips.reposo); accion.play();
+  for (const id in ESTADOS) {
+    const b = document.createElement('button'); b.textContent = ESTADOS[id].rotulo.replace(/[¡!…]/g, ''); b.dataset.id = id;
+    b.onclick = () => { $('demo').checked = false; ir(id); };
+    $('estados').appendChild(b);
+  }
+  mixer.addEventListener('finished', () => { if (ESTADOS[estado].vuelve && !$('demo').checked) ir('reposo'); });
+  $('info').textContent = 'Arrastra para girar la cámara';
+  ir('reposo');
+  window.marioneta = { ir, ponerPatron, EJEMPLOS, ESTADOS, huesos, clips, mixer };     // marioneta.ir('pensando') desde tu agente
+}, undefined, e => { $('info').textContent = 'Error al cargar: ' + e.message; });
+
+// ---- cambiar de calcetin: cada pixel del patron es el color de una puntada (32 x 32 por repeticion)
+const PUNTADAS = 32, TAM = 1024;
+let sombra = null, matsTejido = [], original = null, ultimoPatron = null;
+new THREE.ImageLoader().load('texturas/punto_sombra.jpg', img => {
+  const c = document.createElement('canvas'); c.width = c.height = TAM;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0, TAM, TAM);
+  sombra = x.getImageData(0, 0, TAM, TAM).data;
+});
+
+function recogerMateriales(raiz) {
+  const vistos = new Set();
+  raiz.traverse(o => { if (o.isMesh && !vistos.has(o.material)) { vistos.add(o.material); matsTejido.push(o.material); } });
+  matsTejido = matsTejido.filter(m => /^(tejido|pelusa_tejido|hebra_tejido)/.test(m.name));
+  original = matsTejido.map(m => ({ m, map: m.map, color: m.color.clone(), sheen: m.sheenColor?.clone() }));
+}
+
+function ponerPatron(fuente) {
+  if (!fuente) {                                   // volver al calcetin con el que se exporto
+    for (const o of original) { o.m.map = o.map; o.m.color.copy(o.color); if (o.sheen) o.m.sheenColor.copy(o.sheen); o.m.needsUpdate = true; }
+    ultimoPatron = null; return;
+  }
+  if (!sombra) return setTimeout(() => ponerPatron(fuente), 100);
+  ultimoPatron = fuente;
+  const rep = +$('rep').value, n = PUNTADAS / rep;
+  const p = document.createElement('canvas'); p.width = p.height = PUNTADAS;
+  const px = p.getContext('2d');
+  for (let i = 0; i < rep; i++) for (let j = 0; j < rep; j++) px.drawImage(fuente, i * n, j * n, n, n);
+  const c = document.createElement('canvas'); c.width = c.height = TAM;
+  const x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(p, 0, 0, TAM, TAM);
+  const d = x.getImageData(0, 0, TAM, TAM), a = d.data;
+  let r = 0, g = 0, b = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    r += a[i]; g += a[i + 1]; b += a[i + 2];
+    const k = sombra[i] / 255 * 1.3;
+    a[i] *= k; a[i + 1] *= k; a[i + 2] *= k;
+  }
+  x.putImageData(d, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const np = a.length / 4 * 255;
+  const medio = new THREE.Color().setRGB(r / np, g / np, b / np, THREE.SRGBColorSpace);   // color medio del hilo
+  for (const m of matsTejido) {
+    if (m.name === 'tejido') { m.map = tex; m.sheenColor?.copy(medio).multiplyScalar(0.55); }
+    else if (m.name.startsWith('pelusa')) m.color.copy(medio).multiplyScalar(0.55 + 0.3 * +m.name.slice(-1));
+    else m.color.copy(medio).multiplyScalar(1.5);
+    m.needsUpdate = true;
+  }
+}
+
+function dibujar(fn) {                             // patrones de ejemplo, dibujados puntada a puntada
+  const c = document.createElement('canvas'); c.width = c.height = PUNTADAS;
+  const x = c.getContext('2d');
+  for (let j = 0; j < PUNTADAS; j++) for (let i = 0; i < PUNTADAS; i++) { x.fillStyle = fn(i, j); x.fillRect(i, j, 1, 1); }
+  return c;
+}
+const EJEMPLOS = {
+  'Original': null,
+  'Rayas': dibujar((i, j) => ['#b8322c', '#b8322c', '#b8322c', '#f1e6cf', '#f1e6cf', '#23395b', '#23395b', '#f1e6cf'][j % 8]),
+  'Lunares': dibujar((i, j) => Math.hypot(i % 16 - 7.5, j % 16 - 7.5) < 4.2 ? '#f4efe4' : '#c2527a'),
+  'Zigzag': dibujar((i, j) => ['#e2a93b', '#e2a93b', '#3b3a56', '#3b3a56', '#e9e2d0', '#3b3a56'][(j + Math.abs(i % 8 - 4)) % 6]),
+};
+for (const nombre in EJEMPLOS) {
+  const b = document.createElement('button'); b.textContent = nombre;
+  b.onclick = () => ponerPatron(EJEMPLOS[nombre]); $('patrones').appendChild(b);
+}
+function cargarArchivo(f) {
+  if (!f || !f.type.startsWith('image/')) return;
+  const img = new Image(); img.onload = () => ponerPatron(img); img.src = URL.createObjectURL(f);
+}
+$('archivo').onchange = e => cargarArchivo(e.target.files[0]);
+$('rep').onchange = () => ultimoPatron && ponerPatron(ultimoPatron);
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); cargarArchivo(e.dataTransfer.files[0]); });
+
+function ir(id) {
+  estado = id; tEstado = 0;
+  const e = ESTADOS[id];
+  const sig = mixer.clipAction(clips[e.clip]);
+  if (sig !== accion || !e.bucle) {
+    sig.reset(); sig.paused = false;
+    sig.setLoop(e.bucle ? THREE.LoopRepeat : THREE.LoopOnce, Infinity); sig.clampWhenFinished = true;
+    if (sig !== accion) sig.crossFadeFrom(accion, 0.3, false);
+    sig.play(); accion = sig;
+  }
+  $('rotulo').textContent = e.rotulo;
+  for (const b of $('estados').children) b.classList.toggle('activo', b.dataset.id === id);
+}
+
+function girar(nombre, eje, grados) {
+  if (grados) huesos[nombre].quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(EJES[eje], rad(grados)));
+}
+
+const reloj = new THREE.Clock();
+function frame() {
+  const dt = Math.min(reloj.getDelta(), 0.1);
+  if (mixer) {
+    const e = ESTADOS[estado];
+    tEstado += dt;
+    if (e.pausa && accion.time >= e.pausa) accion.paused = true;
+    if ($('demo').checked && tEstado > 3.4) ir(ORDEN_DEMO[(ORDEN_DEMO.indexOf(estado) + 1) % ORDEN_DEMO.length]);
+    else if (e.dura && tEstado > e.dura && !$('demo').checked) ir('reposo');
+
+    for (const n in huesos) huesos[n].quaternion.copy(reposo[n]);
+    mixer.update(dt);
+
+    const k = 1 - Math.exp(-dt * 9);               // suavizado hacia el objetivo del estado
+    for (const n in huesos) for (const eje of 'xyz') {
+      const obj = e.pose?.[n]?.[eje] ?? 0;
+      pose[n][eje] += (obj - pose[n][eje]) * k;
+      girar(n, eje, pose[n][eje]);
+    }
+    for (const n in morph) morph[n] += ((e.morph?.[n] ?? 0) - morph[n]) * k;
+    for (const m of mallas) for (const n in morph) m.morphTargetInfluences[m.morphTargetDictionary[n]] = morph[n];
+
+    bocaExtra += ((e.boca ?? 0) - bocaExtra) * k;
+    const o = Math.min(1, +$('boca').value + bocaExtra);   // 0..1: aquí entra la amplitud de la voz
+    girar('mandibula_inf', 'x', BOCA_INF * o); girar('mandibula_sup', 'x', BOCA_SUP * o);
+
+    // sigue al puntero con algo de retraso: la cabeza gira y los ojos se adelantan
+    const km = 1 - Math.exp(-dt * 4);
+    mirada.x += (puntero.x - mirada.x) * km; mirada.y += (puntero.y - mirada.y) * km;
+    girar('muneca', 'y', 9 * mirada.x); girar('cabeza', 'z', -7 * mirada.x); girar('cabeza', 'x', 7 * mirada.y);
+    for (const ojo of ['ojo_izq', 'ojo_der']) {
+      girar(ojo, 'z', -10 * (puntero.x - mirada.x) - 6 * mirada.x); girar(ojo, 'x', 6 * mirada.y);
+    }
+    if (gorro) gorro.visible = $('gorro').checked;
+  }
+  const w = innerWidth, h = innerHeight, pr = renderer.getPixelRatio();
+  if (renderer.domElement.width !== Math.floor(w * pr) || renderer.domElement.height !== Math.floor(h * pr)) {
+    renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>

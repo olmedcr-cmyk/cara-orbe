@@ -1,0 +1,12 @@
+# Claves y configuración local: nunca al repositorio
+.dev.vars
+.env
+.env.*
+!.dev.vars.example
+# Cachés y estado de wrangler
+.wrangler/
+node_modules/
+# Copias de seguridad de Blender y del sistema
+*.blend1
+.DS_Store
+.claude/

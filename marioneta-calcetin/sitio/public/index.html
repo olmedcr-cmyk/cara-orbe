@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Calcetín</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #2a2836; color: #fff; overflow: hidden;
+               font: 15px/1.3 -apple-system, "SF Pro Text", ui-sans-serif, system-ui, sans-serif; }
+  canvas { display: block; touch-action: none; }
+  #ui { position: fixed; left: 0; right: 0; bottom: max(32px, env(safe-area-inset-bottom));
+        display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  #hablar { font: 500 15px/1 inherit; letter-spacing: .01em; color: #fff; background: #14131c;
+            border: 1px solid rgba(255, 255, 255, .16); border-radius: 999px; padding: 16px 0; width: 168px; cursor: pointer; }
+  #hablar:hover { border-color: rgba(255, 255, 255, .4); }
+  #hablar:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
+  #hablar:disabled { opacity: .6; cursor: default; }
+  #msg { min-height: 16px; font-size: 13px; color: rgba(255, 255, 255, .55); text-align: center; padding: 0 16px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="ui">
+  <button id="hablar" disabled>Cargando…</button>
+  <div id="msg" role="status"></div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const BOCA_INF = 35, BOCA_SUP = -15;              // grados, igual que en build_marioneta.py
+const rad = THREE.MathUtils.degToRad;
+const EJES = { x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) };
+const $ = id => document.getElementById(id);
+
+// Estados del agente. "voz": la boca la mueve el volumen real de la voz, no un clip.
+const ESTADOS = {
+  reposo:     { clip: 'reposo', bucle: true },
+  escuchando: { clip: 'reposo', bucle: true, morph: { sorpresa: 0.35 }, pose: { cabeza: { x: -6, y: 12 }, muneca: { x: 5 } } },
+  pensando:   { clip: 'pensar', pausa: 1.4 },
+  voz:        { clip: 'reposo', bucle: true },
+  saludo:     { clip: 'saludo', vuelve: 'escuchando' },
+  error:      { clip: 'negar', vuelve: 'reposo', morph: { apretar: 0.6 } },
+};
+
+// ---------- escena ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x2a2836);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.5;
+const key = new THREE.DirectionalLight(0xfff4e6, 2.4); key.position.set(3, 5, 4); scene.add(key);
+const rim = new THREE.DirectionalLight(0xffdcf5, 5.0); rim.position.set(-2.2, 3.6, -3.2); scene.add(rim);
+const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 50);
+const MIRA = new THREE.Vector3(0, 1.95, 0.7);
+
+let mixer, accion, clips = {}, huesos = {}, reposo = {}, mallas = [];
+let estado = 'reposo';
+const morph = { apretar: 0, sorpresa: 0 }, pose = {};
+const puntero = { x: 0, y: 0 }, mirada = { x: 0, y: 0 };
+addEventListener('pointermove', e => { puntero.x = e.clientX / innerWidth * 2 - 1; puntero.y = e.clientY / innerHeight * 2 - 1; });
+
+new GLTFLoader().load('marioneta.glb', gltf => {
+  scene.add(gltf.scene);
+  gltf.scene.traverse(o => {
+    if (o.isBone) { huesos[o.name] = o; reposo[o.name] = o.quaternion.clone(); pose[o.name] = { x: 0, y: 0, z: 0 }; }
+    if (o.isMesh) { o.frustumCulled = false; if (o.morphTargetDictionary) mallas.push(o); }
+  });
+  mixer = new THREE.AnimationMixer(gltf.scene);
+  for (const c of gltf.animations) clips[c.name] = c;
+  accion = mixer.clipAction(clips.reposo); accion.play();
+  mixer.addEventListener('finished', () => { const v = ESTADOS[estado].vuelve; if (v) ir(vivo ? v : 'reposo'); });
+  boton.disabled = false; boton.textContent = 'Hablar';
+  window.marioneta = { ir, huesos, clips };
+}, undefined, e => { $('msg').textContent = 'No se pudo cargar la marioneta'; });
+
+function ir(id) {
+  if (!mixer || id === estado && ESTADOS[id].bucle) return;
+  estado = id;
+  const e = ESTADOS[id], sig = mixer.clipAction(clips[e.clip]);
+  if (sig !== accion || !e.bucle) {
+    sig.reset(); sig.paused = false;
+    sig.setLoop(e.bucle ? THREE.LoopRepeat : THREE.LoopOnce, Infinity); sig.clampWhenFinished = true;
+    if (sig !== accion) sig.crossFadeFrom(accion, 0.3, false);
+    sig.play(); accion = sig;
+  }
+}
+
+function girar(nombre, eje, grados) {
+  if (grados) huesos[nombre].quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(EJES[eje], rad(grados)));
+}
+
+// ---------- ElevenLabs: agente de voz (mismo esquema que la cabeza de Lego) ----------
+const SDK = 'https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.37.1/+esm';
+const boton = $('hablar');
+let conv = null, vivo = false, salida = 0, boca = 0, tPensar = null;
+const nivel = d => { if (!d || !d.length) return 0; const n = Math.min(48, d.length); let a = 0;
+  for (let i = 1; i < n; i++) a += d[i]; return a / ((n - 1) * 255); };
+
+function colgar(msg, fallo) {
+  clearTimeout(tPensar); vivo = false; conv = null; salida = 0;
+  boton.disabled = false; boton.textContent = 'Hablar';
+  $('msg').textContent = msg || '';
+  ir(fallo ? 'error' : 'reposo');
+}
+
+boton.onclick = async () => {
+  if (conv) { const c = conv; colgar(); try { await c.endSession(); } catch (_) {} return; }
+  boton.disabled = true; boton.textContent = 'Conectando…'; $('msg').textContent = ''; ir('pensando');
+  try {
+    const r = await fetch('/api/token', { cache: 'no-store' });
+    const j = r.ok ? await r.json() : {};
+    if (!j.token) throw new Error('el agente no está configurado en el servidor');
+    (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop());
+    const { Conversation } = await import(SDK);
+    conv = await Conversation.startSession({ conversationToken: j.token, connectionType: 'webrtc',
+      onConnect: () => { vivo = true; boton.disabled = false; boton.textContent = 'Terminar'; ir('saludo'); },
+      onDisconnect: () => colgar(),
+      onModeChange: m => { if (!vivo) return; clearTimeout(tPensar);
+        ir(((m && m.mode) || m) === 'speaking' ? 'voz' : 'escuchando'); },
+      // la persona terminó de hablar: piensa un momento hasta que llegue la respuesta
+      onMessage: m => { if (vivo && m && m.source === 'user' && estado === 'escuchando') {
+        ir('pensando'); tPensar = setTimeout(() => vivo && estado === 'pensando' && ir('escuchando'), 6000); } },
+      onError: err => { $('msg').textContent = 'Error: ' + ((err && err.message) || err); } });
+  } catch (err) { colgar('Error: ' + ((err && err.message) || err), true); }
+};
+
+// ---------- bucle ----------
+const reloj = new THREE.Clock();
+function frame() {
+  const dt = Math.min(reloj.getDelta(), 0.1);
+  if (mixer) {
+    const e = ESTADOS[estado];
+    if (e.pausa && accion.time >= e.pausa) accion.paused = true;
+    for (const n in huesos) huesos[n].quaternion.copy(reposo[n]);
+    mixer.update(dt);
+
+    const k = 1 - Math.exp(-dt * 9);
+    for (const n in huesos) for (const eje of 'xyz') {
+      pose[n][eje] += ((e.pose?.[n]?.[eje] ?? 0) - pose[n][eje]) * k;
+      girar(n, eje, pose[n][eje]);
+    }
+    for (const n in morph) morph[n] += ((e.morph?.[n] ?? 0) - morph[n]) * k;
+    for (const m of mallas) for (const n in morph) m.morphTargetInfluences[m.morphTargetDictionary[n]] = morph[n];
+
+    // la voz del agente abre la boca: sube rapido, baja algo mas lento, y la cabeza empuja con cada silaba
+    if (conv && vivo) { try { Promise.resolve(conv.getOutputByteFrequencyData()).then(d => salida = nivel(d)).catch(() => {}); } catch (_) {} }
+    const obj = estado === 'voz' ? Math.min(1, salida * 3.4) : 0;
+    boca += (obj - boca) * (obj > boca ? 1 - Math.exp(-dt * 32) : 1 - Math.exp(-dt * 14));
+    girar('mandibula_inf', 'x', BOCA_INF * boca); girar('mandibula_sup', 'x', BOCA_SUP * 0.45 * boca);
+    girar('cabeza', 'x', -6 * boca); girar('antebrazo', 'x', 2 * boca);
+
+    const km = 1 - Math.exp(-dt * 4);              // sigue al puntero con algo de retraso
+    mirada.x += (puntero.x - mirada.x) * km; mirada.y += (puntero.y - mirada.y) * km;
+    girar('muneca', 'y', 9 * mirada.x); girar('cabeza', 'z', -7 * mirada.x); girar('cabeza', 'x', 7 * mirada.y);
+    for (const ojo of ['ojo_izq', 'ojo_der']) {
+      girar(ojo, 'z', -10 * (puntero.x - mirada.x) - 6 * mirada.x); girar(ojo, 'x', 6 * mirada.y);
+    }
+  }
+  const w = innerWidth, h = innerHeight, pr = renderer.getPixelRatio();
+  if (renderer.domElement.width !== Math.floor(w * pr) || renderer.domElement.height !== Math.floor(h * pr)) {
+    renderer.setSize(w, h); camera.aspect = w / h;
+    // encuadre a medio cuerpo: en vertical la camara se aleja para que quepa la cabeza a lo ancho
+    const d = 5.6 * Math.max(1, 0.95 / camera.aspect);
+    camera.position.set(MIRA.x + 0.34 * d, MIRA.y + 0.10 * d, MIRA.z + 0.93 * d);
+    camera.lookAt(MIRA); camera.updateProjectionMatrix();
+  }
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+# Copia este archivo como .dev.vars para probar en local. No lo subas a git.
+ELEVENLABS_API_KEY=
+ELEVENLABS_AGENT_ID=agent_...

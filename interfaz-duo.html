@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cara-orbe · interfaz Duo</title>
+<style>
+  :root { --stage:#101114; --stage-ink:#e8e8e6; --stage-mute:#7d8087; --stage-line:#26282d; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; min-height:100%; background:var(--stage); color:var(--stage-ink);
+    font:13px/1.35 -apple-system,"SF Pro Text",ui-sans-serif,system-ui,"Helvetica Neue",sans-serif; }
+  body { padding:20px 16px 28px; display:flex; flex-direction:column; align-items:center; gap:18px; }
+  header { width:100%; max-width:1100px; display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; justify-content:space-between; }
+  header h1 { margin:0; font-size:13px; font-weight:500; letter-spacing:.02em; }
+  header h1 span { color:var(--stage-mute); font-weight:400; }
+  .ctl { display:flex; flex-wrap:wrap; gap:6px; }
+  .seg { display:flex; padding:3px; border:1px solid var(--stage-line); border-radius:999px; }
+  .ctl button { font:inherit; color:var(--stage-mute); background:none; border:0; padding:6px 12px; border-radius:999px; cursor:pointer; white-space:nowrap; }
+  .ctl button:hover { color:var(--stage-ink); }
+  .ctl button[aria-pressed="true"] { background:var(--stage-ink); color:var(--stage); }
+  .ctl button:focus-visible { outline:2px solid var(--stage-ink); outline-offset:2px; }
+
+  /* ---------- escenario: los dispositivos se dibujan en puntos reales y se escalan ---------- */
+  #fit { width:100%; display:flex; justify-content:center; align-items:flex-start; }
+  #devices { display:flex; gap:64px; align-items:flex-end; transform-origin:top center; flex:none; }
+  #devices.stack { flex-direction:column; align-items:center; gap:56px; }
+  figure { margin:0; display:flex; flex-direction:column; align-items:center; gap:18px; }
+  figcaption { color:var(--stage-mute); font-size:15px; letter-spacing:.02em; }
+  figcaption b { color:var(--stage-ink); font-weight:500; }
+  .phone { position:relative; padding:11px; border-radius:62px; background:#050506;
+    box-shadow:0 0 0 1.5px #3a3c42, 0 0 0 3px #17181b, 0 40px 80px -30px rgba(0,0,0,.8); }
+  .phone.open { border-radius:58px; }
+
+  /* ---------- pantalla ---------- */
+  .screen { --bg:#02050a; --ink:255,255,255; position:relative; overflow:hidden; border-radius:52px; background:var(--bg);
+    color:rgb(var(--ink)); font-family:-apple-system,"SF Pro Text",ui-sans-serif,system-ui,sans-serif; }
+  .screen[data-bg="light"] { --bg:#ffffff; --ink:28,29,32; }
+  .open .screen { border-radius:48px; }
+  .outer .screen { width:474px; height:696px; }
+  .open .screen { width:904px; height:640px; }
+  iframe { position:absolute; border:0; display:block; pointer-events:none; background:var(--bg); }
+  .outer iframe { inset:0; width:100%; height:100%; }
+  .open iframe { left:0; top:0; width:452px; height:100%; }
+  .cam { position:absolute; top:16px; width:14px; height:14px; border-radius:50%; background:#000; box-shadow:0 0 0 1px rgba(127,127,127,.25); z-index:3; }
+  .outer .cam { left:50%; margin-left:-7px; }
+  .open .cam { right:26px; }
+  .crease { position:absolute; left:50%; top:0; bottom:0; width:26px; margin-left:-13px; z-index:2; pointer-events:none;
+    background:linear-gradient(90deg, rgba(127,127,127,0), rgba(127,127,127,.07) 45%, rgba(0,0,0,.18) 50%, rgba(127,127,127,.07) 55%, rgba(127,127,127,0)); }
+
+  .sbar { position:absolute; left:0; right:0; top:0; height:48px; padding:0 30px; display:flex; align-items:center; justify-content:space-between;
+    font-size:15px; font-weight:600; z-index:2; }
+  .sbar .r { display:flex; gap:6px; align-items:center; }
+  .sig { display:flex; gap:2px; align-items:flex-end; height:11px; }
+  .sig i { width:3px; border-radius:1px; background:currentColor; }
+  .bat { width:25px; height:12px; border:1.2px solid rgba(var(--ink),.45); border-radius:4px; padding:1.5px; }
+  .bat i { display:block; width:72%; height:100%; border-radius:2px; background:currentColor; }
+
+  .who { font-size:13px; letter-spacing:.14em; text-transform:uppercase; color:rgba(var(--ink),.5); }
+  .status { font-size:17px; font-weight:500; display:flex; gap:8px; align-items:center; }
+  .dot { width:7px; height:7px; border-radius:50%; background:currentColor; animation:pulse 1.6s ease-in-out infinite; }
+  [data-state="idle"] .dot { animation:none; opacity:.35; }
+  @keyframes pulse { 50% { opacity:.25; transform:scale(.7); } }
+  .time { font-variant-numeric:tabular-nums; color:rgba(var(--ink),.5); font-size:15px; }
+
+  .btns { display:flex; gap:18px; justify-content:center; align-items:center; }
+  .rb { width:60px; height:60px; border-radius:50%; display:grid; place-items:center; color:rgb(var(--ink));
+    background:rgba(var(--ink),.09); border:1px solid rgba(var(--ink),.1); }
+  .rb.end { width:72px; height:72px; background:rgb(var(--ink)); color:var(--bg); border:0; }
+  .rb svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+
+  /* exterior: todo en una columna sobre la cara */
+  .outer .top { position:absolute; left:0; right:0; top:58px; display:flex; flex-direction:column; align-items:center; gap:6px; z-index:2; }
+  .outer .cap { position:absolute; left:34px; right:34px; bottom:132px; min-height:58px; text-align:center; font-size:20px; line-height:1.3;
+    text-wrap:balance; z-index:2; display:flex; align-items:flex-end; justify-content:center; }
+  .outer .cap[data-who="user"] { color:rgba(var(--ink),.55); }
+  .outer .btns { position:absolute; left:0; right:0; bottom:34px; z-index:2; }
+  .outer .fade { position:absolute; left:0; right:0; bottom:0; height:250px; z-index:1; background:linear-gradient(0deg, var(--bg) 42%, transparent); }
+
+  /* interior: presencia a la izquierda, conversación a la derecha; nada cruza la bisagra */
+  .open .left { position:absolute; left:0; top:0; width:452px; height:100%; z-index:2; }
+  .open .left .status { position:absolute; left:0; right:0; bottom:38px; justify-content:center; }
+  .open .right { position:absolute; left:452px; top:0; width:452px; height:100%; padding:62px 40px 34px 44px; display:flex; flex-direction:column; z-index:2; }
+  /* hoja de cuaderno punteado: muy sutil, y se desvanece hacia los bordes */
+  .open .right::before { content:""; position:absolute; inset:0; z-index:-1; pointer-events:none;
+    background-image:radial-gradient(circle, rgba(var(--ink),.16) 1px, transparent 1.4px); background-size:24px 24px; background-position:20px 14px;
+    -webkit-mask-image:radial-gradient(120% 90% at 55% 55%, #000 35%, transparent 100%); mask-image:radial-gradient(120% 90% at 55% 55%, #000 35%, transparent 100%); }
+  .open .head { display:flex; justify-content:space-between; align-items:baseline; padding-bottom:18px; border-bottom:1px solid rgba(var(--ink),.1); }
+  .log { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; justify-content:flex-end; gap:16px; padding:18px 0 22px;
+    -webkit-mask-image:linear-gradient(180deg, transparent, #000 34%); mask-image:linear-gradient(180deg, transparent, #000 34%); }
+  .turn { font-size:18px; line-height:24px; text-wrap:pretty; }
+  .turn small { display:block; font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:rgba(var(--ink),.42); margin-bottom:3px; }
+  .turn.user { color:rgba(var(--ink),.6); }
+  .open .btns { justify-content:flex-start; }
+  .note { max-width:1100px; width:100%; color:var(--stage-mute); font-size:12px; }
+  /* modo captura: ?shot=outer|inner&state=speak|listen|think&bg=light -> solo la pantalla, a tamaño real */
+  .shot body { padding:0; display:block; background:#000; }
+  .shot header, .shot .note, .shot figcaption, .shot figure:not(.pick), .shot .cam, .shot .crease { display:none; }
+  .shot #fit, .shot #devices, .shot figure { display:block; }
+  .shot .phone { padding:0; border-radius:0; box-shadow:none; }
+  .shot .screen, .shot .open .screen { border-radius:0; }
+  @media (prefers-reduced-motion:reduce){ .dot { animation:none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cara-orbe <span>· interfaz de llamada · iPhone Duo</span></h1>
+  <div class="ctl">
+    <div class="seg" role="group" aria-label="Estado">
+      <button data-s="auto" aria-pressed="true">Demo</button>
+      <button data-s="idle" aria-pressed="false">Reposo</button>
+      <button data-s="listen" aria-pressed="false">Escucha</button>
+      <button data-s="think" aria-pressed="false">Piensa</button>
+      <button data-s="speak" aria-pressed="false">Habla</button>
+    </div>
+    <div class="seg"><button id="bg" aria-pressed="false">Fondo blanco</button></div>
+  </div>
+</header>
+
+<div id="fit"><div id="devices">
+  <figure>
+    <div class="phone outer"><div class="screen" data-state="listen">
+      <iframe src="cara-tubo.html?embed=1&tube=0&cy=.4&zoom=1.02" title="Cara"></iframe>
+      <div class="fade"></div>
+      <div class="cam"></div>
+      <div class="sbar"><span>9:41</span><span class="r"><span class="sig"><i style="height:4px"></i><i style="height:6px"></i><i style="height:9px"></i><i style="height:11px"></i></span><span class="bat"><i></i></span></span></div>
+      <div class="top"><div class="who">Asistente</div><div class="time" data-time>00:00</div></div>
+      <div class="cap" data-cap></div>
+      <div class="btns">
+        <div class="rb" aria-label="Silenciar"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
+        <div class="rb end" aria-label="Terminar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></div>
+        <div class="rb" aria-label="Altavoz"><svg viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4H4zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg></div>
+      </div>
+    </div></div>
+    <figcaption><b>Cerrado</b> · pantalla exterior</figcaption>
+  </figure>
+
+  <figure>
+    <div class="phone open"><div class="screen" data-state="listen">
+      <iframe src="cara-tubo.html?embed=1&tube=0&cy=.46&zoom=1.1" title="Cara"></iframe>
+      <div class="crease"></div>
+      <div class="cam"></div>
+      <div class="sbar"><span>9:41</span><span class="r" style="margin-right:34px"><span class="sig"><i style="height:4px"></i><i style="height:6px"></i><i style="height:9px"></i><i style="height:11px"></i></span><span class="bat"><i></i></span></span></div>
+      <div class="left"><div class="status"><span class="dot"></span><span data-status>Escuchando</span></div></div>
+      <div class="right">
+        <div class="head"><div class="who">Asistente</div><div class="time" data-time>00:00</div></div>
+        <div class="log" data-log></div>
+        <div class="btns">
+          <div class="rb" aria-label="Silenciar"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
+          <div class="rb" aria-label="Teclado"><svg viewBox="0 0 24 24"><path d="M3 7h18v10H3zM7 11h.01M11 11h.01M15 11h.01M8 14h8"/></svg></div>
+          <div class="rb" aria-label="Altavoz"><svg viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4H4zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg></div>
+          <div class="rb end" aria-label="Terminar" style="margin-left:auto"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></div>
+        </div>
+      </div>
+    </div></div>
+    <figcaption><b>Abierto</b> · pantalla interior</figcaption>
+  </figure>
+</div></div>
+
+<p class="note">Medidas supuestas: exterior 474 × 696 pt, interior 904 × 640 pt con bisagra vertical. La conversación es un guion de ejemplo.</p>
+
+<script>
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const frames = $$('iframe'), screens = $$('.screen');
+const LABEL = { idle:'En pausa', listen:'Escuchando', think:'Pensando', speak:'Hablando' };
+const post = m => frames.forEach(f => f.contentWindow && f.contentWindow.postMessage(m, '*'));
+frames.forEach(f => f.addEventListener('load', () => post({ state })));
+
+// ---------- escala: dibujar en puntos reales y encajar en la ventana ----------
+const dev = document.getElementById('devices'), fit = document.getElementById('fit');
+function layout() {
+  dev.classList.toggle('stack', innerWidth < 760);
+  dev.style.transform = 'none'; fit.style.height = 'auto';
+  const k = Math.min(1, (fit.clientWidth) / dev.offsetWidth);
+  dev.style.transform = `scale(${k})`; fit.style.height = dev.offsetHeight * k + 'px';
+}
+const SQ = new URLSearchParams(location.search), SHOT = SQ.get('shot');
+if (SHOT) { document.documentElement.classList.add('shot');
+  document.querySelector(SHOT === 'inner' ? '.phone.open' : '.phone.outer').closest('figure').classList.add('pick'); }
+else { addEventListener('resize', layout); layout(); }
+
+// ---------- estado e interfaz ----------
+let state = 'listen', auto = true, t0 = performance.now();
+const turns = [];           // {who, text}
+function setState(s) { state = s; post({ state: s });
+  screens.forEach(x => x.dataset.state = s); $$('[data-status]').forEach(e => e.textContent = LABEL[s]); }
+function render(liveWho, liveText, done) {
+  const cap = document.querySelector('[data-cap]');
+  cap.dataset.who = liveWho || ''; cap.textContent = liveText || (state === 'think' ? '' : '');
+  const all = liveText && !done ? [...turns, { who: liveWho, text: liveText }] : turns;
+  document.querySelector('[data-log]').innerHTML = all.slice(-5).map(t =>
+    `<div class="turn ${t.who}"><small>${t.who === 'user' ? 'Tú' : 'Asistente'}</small>${t.text}</div>`).join('');
+}
+setInterval(() => { if (SHOT) return; const s = Math.floor((performance.now() - t0) / 1000);
+  const v = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  $$('[data-time]').forEach(e => e.textContent = v); }, 500);
+
+// ---------- guion de ejemplo ----------
+const SCRIPT = [
+  ['user', '¿Qué tengo mañana por la mañana?'],
+  ['ai', 'Dos cosas: a las nueve y media la revisión con el equipo, y a las doce comes con Marta.'],
+  ['user', 'Mueve la revisión a las diez.'],
+  ['ai', 'Hecho. La revisión queda a las diez y ya avisé al equipo.'],
+  ['user', 'Gracias.'],
+  ['ai', 'De nada. Aquí sigo si necesitas algo más.'],
+];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let run = 0;
+async function demo() {
+  const me = ++run; turns.length = 0; render();
+  while (auto && me === run) {
+    for (const [who, text] of SCRIPT) {
+      if (who === 'user') setState('listen'); else { setState('think'); render(); await sleep(1500); if (me !== run) return; setState('speak'); }
+      const words = text.split(' ');
+      for (let i = 1; i <= words.length; i++) { render(who, words.slice(0, i).join(' ')); await sleep(who === 'user' ? 190 : 250); if (me !== run) return; }
+      turns.push({ who, text }); render(who, text, true); await sleep(who === 'user' ? 500 : 1400); if (me !== run) return;
+    }
+    setState('idle'); await sleep(2200); if (me !== run) return; turns.length = 0; render();
+  }
+}
+$$('.seg button[data-s]').forEach(b => b.onclick = () => {
+  $$('.seg button[data-s]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  if (b.dataset.s === 'auto') { auto = true; demo(); } else { auto = false; run++; setState(b.dataset.s); }
+});
+const bgb = document.getElementById('bg');
+bgb.onclick = () => { const light = bgb.getAttribute('aria-pressed') !== 'true'; bgb.setAttribute('aria-pressed', light);
+  screens.forEach(s => s.dataset.bg = light ? 'light' : 'dark'); post({ bg: light ? 'light' : 'dark' }); };
+if (SHOT) { // escena fija para capturar
+  const st = SQ.get('state') || 'speak', T = SCRIPT.map(([who, text]) => ({ who, text }));
+  if (SQ.get('bg') === 'light') bgb.click();
+  const scene = { speak:[1, T[1]], listen:[2, T[2]], think:[3, null], idle:[0, null] }[st] || [1, T[1]];
+  turns.push(...T.slice(0, scene[0])); setState(st); scene[1] ? render(scene[1].who, scene[1].text) : render();
+  $$('[data-time]').forEach(e => e.textContent = '00:1' + scene[0]);
+  frames.forEach(f => f.addEventListener('load', () => { post({ state: st, snap: true }); if (SQ.get('bg') === 'light') post({ bg:'light' }); }));
+} else demo();
+</script>
+</body>
+</html>
